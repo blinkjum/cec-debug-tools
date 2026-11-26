@@ -295,6 +295,7 @@ class LibCecBackend:
         self._loaded_dll_path: Path | None = None
         self._cached_configuration: dict[str, Any] | None = None
         self._connection = ctypes.c_void_p()
+        self._session_generation = 0
         self._callbacks: IcecCallbacks | None = None
         self._callback_refs: list[Any] = []
         self._events: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -314,6 +315,17 @@ class LibCecBackend:
     @property
     def open_port(self) -> str:
         return self._open_port
+
+    @property
+    def session_generation(self) -> int:
+        return self._session_generation
+
+    def transmit_guarded(self, frame, session_generation, valid=None):
+        """Do not send a delayed role reply into a disconnected/replaced session."""
+        with self._lock:
+            if session_generation != self._session_generation or not self.is_open or (valid is not None and not valid()):
+                return BackendResult(False, "会话已变化，取消角色回复")
+            return self.transmit(frame)
 
     @property
     def occupancy_mask(self) -> int:
@@ -655,6 +667,7 @@ class LibCecBackend:
                 self.close()
             if not str(port).strip():
                 return BackendResult(False, "COM 端口不能为空")
+            self._session_generation += 1
             try:
                 self._cached_configuration = None
                 config = self._new_configuration(
@@ -699,6 +712,7 @@ class LibCecBackend:
         with self._lock:
             if not self.is_open:
                 return
+            self._session_generation += 1
             connection = self._connection
             if self._occupancy_mask and self._f_test_ack_set:
                 try:

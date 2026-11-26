@@ -25,6 +25,7 @@ SOURCE_FILES = (
     "cec_capture_tools.py", "capture_files_ui.py", "capture_ai_export.py", "capture_ai_ui.py",
     "cec_workbench.py", "cec_workbench_ui.py", "capture_layout.py", "capture_layout_ui.py",
     "workspace_ui.py", "cec_scripts.py", "cts_testcases.py", "vendor_oui.py",
+    "cec_parameters.py", "cec_parameters_ui.py", "cec_simulation.py", "cec_simulation_ui.py",
 )
 OPERATION_FIELDS = (
     ("title", "问题 / 测试名称"), ("topology", "设备与连接关系（含型号、LA、PA）"),

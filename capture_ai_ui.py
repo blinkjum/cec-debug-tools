@@ -149,6 +149,9 @@ class CaptureAIExportMixin:
                 "active": bool(self.simulation_active and connected), "enable_on_connect": self.sim_connect_var.get(),
                 "configured": {key: getattr(self, attr).get() for key, attr in role_variables.items()},
                 "custom_response_rules": self.sim_rule_text.get("1.0", "end-1c"),
+                "enhanced_rules": [rule.to_dict() for rule in self._sim_rules],
+                "arc_state": self.sim_arc_var.get(), "active_source": self.sim_active_source_var.get(),
+                "menu_active": self._sim_menu_active,
             },
             "address_occupancy": {
                 "active_mask": self.backend.occupancy_mask,

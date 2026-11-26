@@ -40,6 +40,9 @@ from capture_layout import CAPTURE_COLUMNS, CAPTURE_HEADINGS, MINIMUM_WIDTHS, PR
 from capture_layout_ui import CaptureLayoutMixin
 from workspace_ui import WorkspaceUIMixin
 from cec_scripts import ScriptPlan, compile_script
+from cec_parameters import physical_bytes
+from cec_parameters_ui import ParameterEditorMixin
+from cec_simulation_ui import SimulationMixin
 
 
 APP_NAME = "CEC Client GUI"
@@ -1105,7 +1108,7 @@ class AsyncLogWriter:
             close_event.set()
 
 
-class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, CaptureWorkbenchMixin, tk.Tk):
+class CECClientGUI(SimulationMixin, ParameterEditorMixin, WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, CaptureWorkbenchMixin, tk.Tk):
     def __init__(self, *, read_settings: bool = True, start_hidden: bool = False) -> None:
         super().__init__()
         if start_hidden:
@@ -1141,6 +1144,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         self.oui_lookup = OuiLookup()
 
         self._create_variables()
+        self._sim_init()
         self._wb_init(read_settings)
         self.oui_lookup.load_default(self.settings.get("oui_path"))
         self.oui_path_var.set(str(self.oui_lookup.path) if self.oui_lookup.path else "未加载 OUI 厂商表；可从“工具 → 选择 OUI 厂商表”加载")
@@ -1197,6 +1201,11 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             "sim_mute": self.sim_mute_var.get(),
             "sim_audio_mode": self.sim_audio_mode_var.get(),
             "sim_auto_reply": self.sim_auto_reply_var.get(),
+            "sim_arc": self.sim_arc_var.get(),
+            "sim_active_source": self.sim_active_source_var.get(),
+            "sim_menu_active": self._sim_menu_active,
+            "simulation_rules": [rule.to_dict() for rule in self._sim_rules],
+            "sim_legacy_rules": self.sim_rule_text.get("1.0", "end-1c"),
             "raw_source": self.raw_source_var.get(),
             "raw_destination": self.raw_destination_var.get(),
             "raw_opcode": self.raw_opcode_var.get(),
@@ -1374,6 +1383,9 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             for la, var in enumerate(self.occupancy_la_vars):
                 var.set(la in saved_addresses)
         self._wb_load_highlights()
+        if isinstance(self.settings.get("sim_legacy_rules"), str):
+            self.sim_rule_text.delete("1.0", END)
+            self.sim_rule_text.insert("1.0", self.settings["sim_legacy_rules"])
         # Prefer the locally built raw-frame-enabled libCEC. The user can
         # still select another DLL manually after the GUI starts.
         if BUILT_CEC.is_file():
@@ -1629,6 +1641,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         self.sim_start_button.pack(side=LEFT, padx=(0, 5))
         ttk.Button(controls, text="停止模拟", command=self._stop_simulation).pack(side=LEFT, padx=5)
         ttk.Button(controls, text="清空交互记录", command=self._clear_sim_events).pack(side=LEFT, padx=5)
+        self._sim_controls(controls, config, RawValueCombobox, OPCODE_CATALOG_OPTIONS)
         ttk.Label(controls, text="连接前勾选此项并填写角色参数，再点击窗口顶部‘连接设备’。", foreground="#555555").pack(side=RIGHT)
 
         event_frame = ttk.LabelFrame(parent, text="消息交互记录", padding=5)
@@ -1646,10 +1659,10 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         yscroll.grid(row=0, column=1, sticky="ns")
         self.sim_events.configure(yscrollcommand=yscroll.set)
 
-        rules_frame = ttk.LabelFrame(parent, text="自定义响应规则（可选）", padding=5)
+        rules_frame = ttk.LabelFrame(parent, text="兼容旧响应规则（应用角色配置时生效；增强条件请用“响应规则”）", padding=5)
         rules_frame.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         rules_frame.columnconfigure(0, weight=1)
-        self.sim_rule_text = tk.Text(rules_frame, height=5, wrap="none", font=("Consolas", 9))
+        self.sim_rule_text = tk.Text(rules_frame, height=3, wrap="none", font=("Consolas", 9))
         self.sim_rule_text.grid(row=0, column=0, sticky="ew")
         self.sim_rule_text.insert("1.0", "# 入站 opcode|目标(origin/broadcast/十六进制)|响应字节（不含 header）\n# 8F|origin|90:{power}\n# 46|origin|47:{osd}\n# A0|origin|00:01\n")
 
@@ -1869,6 +1882,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             justify=LEFT,
             wraplength=1100,
         ).grid(row=3, column=1, columnspan=8, sticky="ew", padx=4, pady=(4, 2))
+        self._parameters_create(builder, RawValueCombobox, USER_CONTROL_CODE_NAMES, OPCODE_CATALOG_OPTIONS)
 
         history_frame = ttk.LabelFrame(parent, text="发送历史", padding=5)
         history_frame.grid(row=3, column=0, sticky="nsew")
@@ -2740,7 +2754,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             return None
         try:
             source = int(self.sim_source_var.get().strip(), 16)
-            physical = int(self.sim_physical_var.get().strip(), 16)
+            physical = int.from_bytes(bytes(physical_bytes(self.sim_physical_var.get())), "big")
             vendor = int(self.sim_vendor_var.get().strip(), 16)
             version = int(self.sim_version_var.get().strip(), 16)
             power = int(self.sim_power_var.get().strip(), 10)
@@ -2750,7 +2764,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
                 raise ValueError
             if not 0 <= version <= 0xFF or not 0 <= power <= 3 or not 0 <= volume <= 100:
                 raise ValueError
-            if len(language) != 3:
+            if len(language) != 3 or not language.isascii() or not language.isalpha():
                 raise ValueError
         except ValueError:
             messagebox.showerror(APP_NAME, "逻辑地址、物理地址、Vendor ID、CEC 版本、电源和音量参数格式不正确。")
@@ -2783,6 +2797,11 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         elif self.sim_connect_var.get():
             profile = self._read_simulation_profile()
             if profile is None:
+                return
+            try:
+                self._sim_compile_rules()
+            except ValueError as exc:
+                messagebox.showerror(APP_NAME, f"角色规则有误：{exc}")
                 return
             self._append_output(f"\n>>> libCEC API 连接角色模拟：{self.port_var.get().strip()} / {profile['role']} / LA {int(profile['source']):X}\n")
             kwargs = {
@@ -2842,6 +2861,8 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             self.connection_role_source = None
             connection_text = f"通用连接运行中：{self.port_var.get().strip()}"
         self.connection_kwargs = dict(kwargs)
+        if profile is not None:
+            self._sim_activate()
         monitor_enabled = bool(kwargs.get("monitor_only", False))
         self.raw_monitor_var.set(monitor_enabled)
         self.monitor_state_var.set(f"监听模式：{'开启' if monitor_enabled else '关闭'}")
@@ -2870,7 +2891,13 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         if self.connection_profile != "role":
             messagebox.showwarning(APP_NAME, "当前是通用连接。请先断开设备，在角色模拟页勾选‘连接时启用角色模拟’后重新连接。")
             return
-        self.simulation_active = True
+        try:
+            self._sim_compile_rules()
+        except ValueError as exc:
+            messagebox.showerror(APP_NAME, f"角色规则有误：{exc}")
+            return
+        self.simulation_active = False
+        self._sim_cancel_pending()
         address_result = self.backend.set_logical_address(int(profile["source"]))
         self._append_output(f">>> {address_result.text}\n")
         physical_result = self.backend.set_physical_address(int(profile["physical"]))
@@ -2879,6 +2906,9 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             self.simulation_active = False
             messagebox.showerror(APP_NAME, "角色配置应用失败，请检查逻辑地址或物理地址。")
             return
+        self.connection_role_source = int(profile["source"])
+        self._sim_activate()
+        self.simulation_active = True
         self.status_var.set(f"角色模拟运行中：{profile['role']} / LA {int(profile['source']):X}")
         self._append_output(">>> 角色回复已启用；设备连接仍由窗口顶部统一管理。\n")
 
@@ -2890,6 +2920,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
 
     def _stop_simulation(self) -> None:
         self.simulation_active = False
+        self._sim_cancel_pending()
         if self.backend.is_open:
             self.status_var.set("角色模拟已停止；设备仍保持连接")
             self._append_output(">>> 角色自动回复已停止，设备连接仍保持。\n")
@@ -2962,6 +2993,8 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             # the backend is already open, the close notification is stale
             # and must not clear the new connection profile or monitor state.
             if not connected and not self.backend.is_open:
+                self._sim_cancel_pending()
+                self._sim_active_config = None
                 self.connection_profile = ""
                 self.connection_kwargs = {}
                 self.connection_role_source = None
@@ -3219,6 +3252,8 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
                 if time.perf_counter() >= deadline:
                     break
                 kind, value = self.output_queue.get_nowait()
+                if self._sim_handle_output(kind, value):
+                    continue
                 if self._wb_handle_output(kind, value):
                     continue
                 if kind == "script_command":
@@ -4011,205 +4046,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             messagebox.showerror(APP_NAME, f"导出拓扑失败：\n{exc}")
 
     def _simulation_handle_frame(self, frame: list[int]) -> None:
-        """Process one RX frame and optionally answer it through libCEC."""
-        if not frame:
-            return
-        self.simulation_frame_count += 1
-        source = (frame[0] >> 4) & 0x0F
-        destination = frame[0] & 0x0F
-        opcode = frame[1] if len(frame) > 1 else None
-        params = frame[2:] if len(frame) > 2 else []
-        response = None
-        if opcode is not None:
-            custom_found, response = self._simulation_custom_response(source, opcode)
-            if not custom_found:
-                response = self._simulation_builtin_response(source, destination, opcode, params)
-
-        frame_text = self._format_frame(frame)
-        opcode_text = "POLL" if opcode is None else f"0x{opcode:02X} {self._opcode_name(opcode)}"
-        response_text = "无回复"
-        if response:
-            response_text = self._format_frame(response)
-            self._send_command("tx " + self._format_frame(response))
-        elif opcode is not None:
-            response_text = "状态更新/无回复"
-        self.sim_events.insert(
-            "",
-            END,
-            values=(self._format_ui_time_ms(), frame_text, f"0x{source:X}", f"0x{destination:X}", opcode_text, response_text),
-        )
-        children = self.sim_events.get_children()
-        if len(children) > 500:
-            self.sim_events.delete(children[0])
-
-    def _simulation_builtin_response(self, source: int, _destination: int, opcode: int, params: list[int]) -> list[int] | None:
-        if not self.sim_auto_reply_var.get():
-            return None
-        try:
-            own = int(self.sim_source_var.get().strip(), 16)
-        except ValueError:
-            return None
-        role = self.sim_role_var.get().strip().lower()
-        physical = self._simulation_physical_bytes()
-        vendor = self._simulation_vendor_bytes()
-        version = self._simulation_byte(self.sim_version_var.get(), 0x05)
-        power = self._simulation_byte(self.sim_power_var.get(), 0)
-        device_type = {"x": 0, "r": 1, "t": 3, "p": 4, "a": 5}.get(role, 0)
-
-        def directed(response_opcode: int, response_params: list[int] | None = None) -> list[int]:
-            return [((own & 0x0F) << 4) | (source & 0x0F), response_opcode] + (response_params or [])
-
-        def broadcast(response_opcode: int, response_params: list[int] | None = None) -> list[int]:
-            return [((own & 0x0F) << 4) | 0x0F, response_opcode] + (response_params or [])
-
-        # Device identity and topology discovery.
-        if opcode == 0x8F:  # Give Device Power Status
-            return directed(0x90, [power])
-        if opcode == 0x46:  # Give OSD Name
-            return directed(0x47, self._simulation_osd_bytes())
-        if opcode == 0x8C:  # Give Device Vendor ID
-            return directed(0x87, vendor)
-        if opcode == 0x9F:  # Get CEC Version
-            return directed(0x9E, [version])
-        if opcode == 0x83:  # Give Physical Address
-            return broadcast(0x84, physical + [device_type])
-        if opcode == 0x91:  # Get Menu Language
-            return broadcast(0x32, self._simulation_language_bytes())
-        if opcode == 0x8D:  # Give Deck/TV Menu Status
-            return directed(0x8E, [0x00])
-        if opcode == 0x85:  # Request Active Source
-            return broadcast(0x82, physical)
-
-        # Audio System role behavior.
-        if role == "a" and opcode == 0x71:  # Give Audio Status
-            return directed(0x7A, [self._simulation_audio_status()])
-        if role == "a" and opcode == 0x7D:  # Give System Audio Mode Status
-            return directed(0x7E, [0x01 if self.sim_audio_mode_var.get() else 0x00])
-        if role == "a" and opcode == 0x70:  # System Audio Mode Request
-            self.sim_audio_mode_var.set(True)
-            return broadcast(0x72, [0x01])
-
-        # Basic stateful interaction, useful for TV/Audio System smoke tests.
-        if opcode in (0x04, 0x0D, 0x82):  # Image/Text View On or Active Source
-            self.sim_power_var.set("0")
-        elif opcode == 0x36:  # Standby
-            self.sim_power_var.set("1")
-        elif opcode == 0x47 and params:  # Set OSD Name
-            self.sim_osd_var.set(bytes(params).decode("ascii", errors="replace"))
-        elif role == "a" and opcode == 0x44 and params:
-            self._simulation_apply_key(params[0])
-        elif role == "a" and opcode == 0x72 and params:
-            self.sim_audio_mode_var.set(params[0] != 0)
-        return None
-
-    def _simulation_custom_response(self, source: int, opcode: int) -> tuple[bool, list[int] | None]:
-        """Return (matched, frame). A matched rule may intentionally send no reply."""
-        try:
-            own = int(self.sim_source_var.get().strip(), 16)
-        except ValueError:
-            return False, None
-        for raw_line in self.sim_rule_text.get("1.0", END).splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "|" not in line:
-                continue
-            fields = [field.strip() for field in line.split("|", 2)]
-            if len(fields) != 3:
-                continue
-            try:
-                rule_opcode = int(fields[0].lower().replace("0x", ""), 16)
-            except ValueError:
-                continue
-            if rule_opcode != opcode:
-                continue
-            target = fields[1].lower()
-            if target == "origin":
-                destination = source
-            elif target in {"broadcast", "f"}:
-                destination = 0x0F
-            else:
-                try:
-                    destination = int(target.replace("0x", ""), 16) & 0x0F
-                except ValueError:
-                    return True, None
-            response_text = fields[2].strip()
-            if response_text.lower() in {"", "none", "-"}:
-                return True, None
-            response_text = self._expand_simulation_tokens(response_text)
-            try:
-                response_bytes = [int(value.strip().replace("0x", ""), 16) for value in response_text.split(":") if value.strip()]
-            except ValueError:
-                self._append_output(f"SIMULATOR: 无法解析自定义响应：{raw_line}\n")
-                return True, None
-            return True, [((own & 0x0F) << 4) | destination] + response_bytes
-        return False, None
-
-    def _expand_simulation_tokens(self, text: str) -> str:
-        tokens = {
-            "{power}": f"{self._simulation_byte(self.sim_power_var.get(), 0):02X}",
-            "{volume}": f"{self._simulation_audio_status():02X}",
-            "{audio_status}": f"{self._simulation_audio_status():02X}",
-            "{mute}": "80" if self.sim_mute_var.get() else "00",
-            "{version}": f"{self._simulation_byte(self.sim_version_var.get(), 5):02X}",
-            "{vendor}": self._colon_bytes(self._simulation_vendor_bytes()),
-            "{physical}": self._colon_bytes(self._simulation_physical_bytes()),
-            "{type}": f"{self._simulation_device_type():02X}",
-            "{language}": self._colon_bytes(self._simulation_language_bytes()),
-            "{osd}": self._colon_bytes(self._simulation_osd_bytes()),
-        }
-        for token, replacement in tokens.items():
-            text = text.replace(token, replacement)
-        return text
-
-    def _simulation_apply_key(self, key: int) -> None:
-        try:
-            volume = max(0, min(100, int(self.sim_volume_var.get().strip())))
-        except ValueError:
-            volume = 50
-        if key == 0x41:  # Volume Up
-            volume = min(100, volume + 1)
-        elif key == 0x42:  # Volume Down
-            volume = max(0, volume - 1)
-        elif key == 0x43:  # Mute
-            self.sim_mute_var.set(not self.sim_mute_var.get())
-        self.sim_volume_var.set(str(volume))
-
-    def _simulation_audio_status(self) -> int:
-        try:
-            volume = max(0, min(100, int(self.sim_volume_var.get().strip())))
-        except ValueError:
-            volume = 50
-        return (0x80 if self.sim_mute_var.get() else 0x00) | (volume & 0x7F)
-
-    def _simulation_device_type(self) -> int:
-        return {"x": 0, "r": 1, "t": 3, "p": 4, "a": 5}.get(self.sim_role_var.get().strip().lower(), 0)
-
-    def _simulation_physical_bytes(self) -> list[int]:
-        try:
-            value = int(self.sim_physical_var.get().strip().replace(":", ""), 16) & 0xFFFF
-        except ValueError:
-            value = 0x1000
-        return [(value >> 8) & 0xFF, value & 0xFF]
-
-    def _simulation_vendor_bytes(self) -> list[int]:
-        try:
-            value = int(self.sim_vendor_var.get().strip().replace(":", ""), 16) & 0xFFFFFF
-        except ValueError:
-            value = 0x080046
-        return [(value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF]
-
-    def _simulation_language_bytes(self) -> list[int]:
-        value = (self.sim_language_var.get().strip() or "eng")[:3].ljust(3)
-        return list(value.encode("ascii", errors="replace"))
-
-    def _simulation_osd_bytes(self) -> list[int]:
-        return list((self.sim_osd_var.get().strip() or "CEC Simulator").encode("ascii", errors="replace")[:14])
-
-    @staticmethod
-    def _simulation_byte(value: str, fallback: int) -> int:
-        try:
-            return int(value.strip(), 16) & 0xFF
-        except ValueError:
-            return fallback
+        self._sim_handle_frame(frame)
 
     @staticmethod
     def _colon_bytes(values: list[int]) -> str:
@@ -4234,7 +4071,7 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             0x85: "Request Active Source", 0x87: "Device Vendor ID", 0x8C: "Give Device Vendor ID",
             0x8D: "Give Menu Status", 0x8E: "Menu Status", 0x8F: "Give Device Power Status",
             0x90: "Report Power Status", 0x91: "Get Menu Language", 0x9D: "Inactive Source",
-            0x9E: "CEC Version", 0x9F: "Get CEC Version", 0xA0: "Give Features",
+            0x9E: "CEC Version", 0x9F: "Get CEC Version", 0xA0: "Vendor Command With ID",
         }
         return names.get(opcode, OPCODE_NAMES.get(opcode, "Unknown"))
 
@@ -4750,6 +4587,8 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
         if not self.backend.is_open:
             return
         self.simulation_active = False
+        self._sim_cancel_pending()
+        self._sim_active_config = None
         try:
             self.backend.close()
         except OSError:
@@ -4859,10 +4698,10 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
             self.history.append(command)
 
     def _on_close(self) -> None:
-        self.simulation_active = False
         if self.backend.is_open:
             if not messagebox.askyesno(APP_NAME, "libCEC 会话仍在运行，直接停止并退出？"):
                 return
+            self._stop_simulation()
             try:
                 self.backend.close()
             except OSError:
@@ -4875,6 +4714,8 @@ class CECClientGUI(WorkspaceUIMixin, CaptureLayoutMixin, CaptureFilesMixin, Capt
 
     def destroy(self) -> None:
         self._closing = True
+        if self._sim_sender is not None:
+            self._sim_sender.close()
         self.scenario_stop_event.set()
         for name in ("_layout_save_job", "_wb_chips_job"):
             job = getattr(self, name, None)

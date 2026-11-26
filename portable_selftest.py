@@ -212,6 +212,27 @@ def run_self_test(gui_class, report_path: Path) -> int:
             report["ai_bundle_export"] = True
             report["ai_bundle_dll_version"] = dll_info["product_version"]
             report["ai_problem_presets"] = len(app._ai_problem_ids) - 1
+            app.raw_opcode_var.set("7A")
+            app.raw_params_var.set("C2")
+            if app._parameter_vars["volume"].get() != "66" or app._parameter_vars["mute"].get() != "80":
+                raise RuntimeError("Packaged parameter editor did not decode Audio Status")
+            app._parameter_vars["volume"].set("50")
+            if not app._parameters_apply() or app.raw_params_var.get() != "B2":
+                raise RuntimeError("Packaged parameter editor did not encode Audio Status")
+            report["parameter_editor"] = True
+            app._sim_show_rules()
+            app._sim_rules_window.withdraw()
+            app._sim_rule_vars["name"].set("便携版规则自检")
+            app._sim_rule_vars["delay_ms"].set("100")
+            if not app._sim_save_rule():
+                raise RuntimeError("Packaged simulation rule editor failed")
+            from cec_simulation import SimulationConfig, SimulationRuntime, SimulationState
+            state = SimulationState()
+            decision = SimulationRuntime().evaluate([0x50, 0xC0], SimulationConfig(own=0, role="x"), state)
+            if decision.frames != ((0x05, 0xC1),) or state.arc != "initiated":
+                raise RuntimeError("Packaged TV ARC simulation failed")
+            app.log_writer.flush(wait=True, timeout=10)
+            report["simulation_rules"] = True
         report["ok"] = True
     except Exception:
         report["error"] = traceback.format_exc()

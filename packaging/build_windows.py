@@ -22,6 +22,7 @@ SOURCE_FILES = (
     "runtime_paths.py", "portable_selftest.py", "cec_workbench.py", "cec_workbench_ui.py", "README.md", "run-cec-client-gui.cmd",
     "cec_capture_tools.py", "capture_files_ui.py", "capture_layout.py", "capture_layout_ui.py", "workspace_ui.py", "cec_scripts.py",
     "app_version.py", "capture_ai_export.py", "capture_ai_ui.py",
+    "cec_parameters.py", "cec_parameters_ui.py", "cec_simulation.py", "cec_simulation_ui.py",
     "build-libcec-custom.ps1", "build-windows.ps1", ".gitignore", ".gitmodules",
 )
 
@@ -140,7 +141,8 @@ def main():
         "highlight_rules", "highlight_custom_color", "capture_details", "raw_frame_loaded",
         "offline_import", "length_check", "batch_export", "search_context_navigation",
         "removable_conditions", "column_layout", "match_reasons", "task_pages", "default_monitor",
-        "script_compatibility", "shared_send_fields", "ai_bundle_export", "ai_bundle_dll_version", "ai_problem_presets")}
+        "script_compatibility", "shared_send_fields", "ai_bundle_export", "ai_bundle_dll_version", "ai_problem_presets",
+        "parameter_editor", "simulation_rules")}
     (product / "build-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
     checksums = [f"{digest(path)}  {path.relative_to(product).as_posix()}" for path in sorted(product.rglob("*"))
                  if path.is_file()]
